@@ -1,346 +1,221 @@
-/* Mani in Pasta da Giò · comportamento della pagina */
+// Mani in Pasta da Giò. Ogni blocco è isolato: se uno si rompe, gli altri vanno avanti.
 (function () {
   'use strict';
   function run(f) { try { f(); } catch (e) { console.error(e); } }
-  var html = document.documentElement, rm = matchMedia('(prefers-reduced-motion: reduce)');
+  var D = document, html = D.documentElement, MP = window.MP || {}, rm = matchMedia('(prefers-reduced-motion: reduce)');
+  function $(s, c) { return (c || D).querySelector(s); }
+  function $$(s, c) { return [].slice.call((c || D).querySelectorAll(s)); }
   function calm() { return rm.matches || html.classList.contains('calm'); }
-  function $(s, c) { return (c || document).querySelector(s); }
-  function $$(s, c) { return [].slice.call((c || document).querySelectorAll(s)); }
-  function vai(t) { if (t) t.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth' }); }
-  var APRE = 17 * 60 + 30, CHIUDE = 21 * 60, CHIUSURE = window.MG_CHIUSURE || [];
+  function cl(x) { return Math.min(1, Math.max(0, x)); }
+  var stretto = matchMedia('(max-width:899px)');
 
-  function roma() {
-    var o = {};
-    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-      .formatToParts(new Date()).forEach(function (p) { o[p.type] = p.value; });
-    return { g: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(o.weekday), m: (+o.hour) * 60 + (+o.minute), ymd: o.year + '-' + o.month + '-' + o.day };
-  }
-
-  // Ferma le animazioni
+  // offerte: scegli la sera, i pannelli che valgono si aprono
   run(function () {
-    var b = $('#mg-calm'); if (!b) return;
-    function dillo() { var on = html.classList.contains('calm'); b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? 'Riattiva le animazioni' : 'Ferma le animazioni'; }
-    dillo();
-    b.addEventListener('click', function () {
-      var on = html.classList.toggle('calm');
-      try { sessionStorage.setItem('mg-calm', on ? '1' : '0'); } catch (e) {}
-      $$('[data-r]').forEach(function (x) { x.classList.add('is-in'); });
-      dillo(); dispatchEvent(new Event('mg-calm'));
-    });
+    var box = $('#mp-pan'); if (!box) return;
+    var gg = $$('.mp-gg button'), pn = $$('.mp-pn', box), r = $('#mp-off-r'), G = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'], oggi = 0, base = '';
+    function scegli(g) {
+      var d = new Date(base + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + (g - oggi + 7) % 7); var ymd = d.toISOString().slice(0, 10), ferie = (MP.chiusure || []).indexOf(ymd) > -1, marg = false;
+      pn.forEach(function (x) {
+        var k = x.getAttribute('data-off'), fino = x.getAttribute('data-fino'); x.hidden = !!fino && base > fino;
+        var si = !ferie && (k === 'ayce' ? g === 4 : k === 'settimana' ? g < 5 : ymd <= fino); if (k === 'margherita') marg = si;
+        x.classList.toggle('is-no', !si); var b = $('.mp-pn-b', x); b.tabIndex = si ? -1 : 0; b.setAttribute('aria-hidden', si);
+      });
+      var viste = pn.filter(function (x) { return !x.hidden; }), su = viste.filter(function (x) { return !x.classList.contains('is-no'); }).length, chiuse = viste.length - su;
+      box.style.gridTemplateColumns = viste.map(function (x) { return (su ? x.classList.contains('is-no') ? 1 : (7 - chiuse) / su : 7 / viste.length) + 'fr'; }).join(' '); box.classList.toggle('is-solo', su === 1);
+      gg.forEach(function (b, i) { b.setAttribute('aria-pressed', i === g); b.classList.toggle('is-oggi', i === oggi); });
+      var chi = g === oggi ? 'Stasera' : G[g], m = marg ? ', la Margherita 5 €' : '';
+      if (MP.prezzi) MP.prezzi({ g: g, oggi: g === oggi, ferie: ferie, marg: marg, nome: G[g] });
+      r.textContent = ferie ? chi + ' Giò è chiuso per ferie.' : g === 4 ? chi + ' ogni pizza 7,50 €' + m + '. Oppure 17 € e mangi quante pizze vuoi.' : g < 5 ? chi + ' ogni pizza 7,50 €' + m + '.' : chi + (marg ? ' la Margherita 5 €, le altre al prezzo del menu.' : ' valgono i prezzi del menu.');
+    }
+    MP.scegli = scegli;
+    MP.settimana = function (g, ymd) { oggi = g; base = ymd; scegli(g); };
+    gg.forEach(function (b, i) { b.addEventListener('click', function () { scegli(i); }); });
+    pn.forEach(function (x) { $('.mp-pn-b', x).addEventListener('click', function () { var k = x.getAttribute('data-off'); scegli(k === 'ayce' ? 4 : oggi < 5 ? oggi : 0); }); });
   });
 
-  // Aperto o chiuso adesso, sull'ora di Roma. Le offerte seguono il giorno.
+  // menu: il prezzo solito viene tagliato e sotto compare quello della sera scelta
   run(function () {
-    var a = $('#mg-stato'), t2 = $('#mg-stato2');
-    function dipingi() {
-      var r = roma(), ferie = CHIUSURE.indexOf(r.ymd) > -1, ap = !ferie && r.m >= APRE && r.m < CHIUDE;
-      var t = ferie ? 'Oggi chiuso per ferie' : ap ? 'Aperto adesso, fino alle 21:00' : r.m < APRE ? 'Chiuso adesso, apre alle 17:30' : 'Chiuso adesso, apre domani alle 17:30';
-      a.classList.toggle('is-open', ap); a.querySelector('span').textContent = t;
-      if (t2) t2.textContent = t + '.';
-      var sera = $('#mg-sera'), qui = sera && $('em', sera), p = (r.m - 17 * 60) / 3;   // il metro va dalle 17 alle 22
-      if (qui) { qui.hidden = ferie || p < 0 || p > 100; sera.style.setProperty('--ora', p + '%'); }
-      $$('[data-off]').forEach(function (o) {
-        var k = o.getAttribute('data-off'), b = $('.mg-bollo', o), fino = o.getAttribute('data-fino');
-        if (fino && r.ymd > fino) { o.hidden = true; return; }
-        $$('[data-g]', o).forEach(function (g) { g.classList.toggle('is-oggi', +g.getAttribute('data-g') === r.g); });
-        b.hidden = !(k === 'ayce' ? r.g === 4 : k === 'settimana' ? r.g <= 4 : r.ymd.slice(5, 7) === '12');
+    var box = $('#mp-prezzi'); if (!box) return; var t = $('p', box), b = $('button', box), v = $$('.mp-voce > b[data-off-m],.mp-voce > b[data-off-s]'), prima = '';
+    v.forEach(function (x) { x._p = x.textContent; });
+    var io = 'IntersectionObserver' in window && !calm() ? new IntersectionObserver(function (e) { var n = 0; e.forEach(function (x) { if (!x.isIntersecting) return; io.unobserve(x.target); x.target.style.setProperty('--r', Math.min(n++, 9) * 70 + 'ms'); x.target.classList.add('is-tagliato'); }); }, { rootMargin: '-70px 0px -9% 0px' }) : null;
+    MP.prezzi = function (s) {
+      var sett = !s.ferie && s.g < 5, k = [sett, s.marg].join(), chi = s.oggi ? 'Stasera' : s.nome;
+      box.hidden = false; t.innerHTML = s.ferie ? chi + ' Giò è chiuso per ferie.' : '<b>' + chi + (sett ? ' ogni pizza a 7,50 €' + (s.marg ? ', la Margherita a 5 €' : '') : s.marg ? ' la Margherita a 5 €' : ' valgono i prezzi del menu') + '.</b> ' + (s.g === 4 ? 'Oppure 17 € dalle 19 alle 21 e mangi quante pizze vuoi. ' : '') + (sett || s.marg ? 'Mangiando in sala.' : '');
+      b.textContent = sett ? 'E nel weekend?' : 'E dal lunedì al venerdì?'; b.onclick = function () { MP.scegli(sett ? 5 : 0); };
+      if (k === prima) return; prima = k;
+      v.forEach(function (x) {
+        var off = x.getAttribute('data-off-m') ? s.marg && x.getAttribute('data-off-m') : sett && x.getAttribute('data-off-s'); if (io) io.unobserve(x);
+        x.classList.remove('is-tagliato'); x.classList.toggle('is-off', !!off); if (!off) { x.textContent = x._p; return; }
+        x.innerHTML = '<s><span class="mp-sr">Prezzo solito </span>' + x._p + '</s><ins><span class="mp-sr">In offerta </span>' + off + ' €</ins>'; if (io) io.observe(x); else x.classList.add('is-tagliato');
       });
+    };
+  });
+
+  // ora di Roma: aperto o chiuso, offerta di oggi
+  run(function () {
+    var APRE = 1050, CHIUDE = 1260, G = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
+    function dipingi() {
+      var o = {}; new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).forEach(function (p) { o[p.type] = p.value; });
+      var g = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(o.weekday), m = o.hour * 60 + +o.minute, ymd = o.year + '-' + o.month + '-' + o.day;
+      var ferie = (MP.chiusure || []).indexOf(ymd) > -1, ap = !ferie && m >= APRE && m < CHIUDE;
+      var t = ferie ? 'Oggi chiuso per ferie' : ap ? 'Aperto adesso, fino alle 21:00' : m < APRE ? 'Chiuso adesso, apre alle 17:30' : 'Chiuso adesso, apre domani alle 17:30';
+      var a = $('#mp-stato'); if (a) { a.classList.toggle('is-open', ap); $('span', a).textContent = t; }
+      var tra = $('#mp-tra'); if (tra) {
+        var min = function (n) { var h = Math.floor(n / 60), r = n % 60; return (h ? h + (h === 1 ? ' ora' : ' ore') : '') + (h && r ? ' e ' : '') + (r || !h ? r + (h ? '' : r === 1 ? ' minuto' : ' minuti') : ''); };
+        tra.textContent = ferie ? 'Oggi' : ap ? 'Aperti ancora' : m < APRE ? 'Si apre tra' : 'Si riapre domani'; $('#mp-tra2').textContent = ferie ? 'chiuso per ferie' : ap ? min(CHIUDE - m) : m < APRE ? min(APRE - m) : 'alle 17:30';
+        $('#mp-serata').style.setProperty('--t', ap ? ((m - APRE) / (CHIUDE - APRE)).toFixed(3) : 0);
+      }
+      if (MP.oggi !== ymd) { MP.oggi = ymd; if (MP.settimana) MP.settimana(g, ymd); }
     }
     dipingi(); setInterval(dipingi, 30000);
   });
 
-  // Parallasse leggera sulle foto grandi: la foto è più alta del 12% e scorre dentro la sua finestra
+  // finestre: menu del sito e video
   run(function () {
-    var fs = $$('[data-px]'), tick = false; if (!fs.length) return;
-    function muovi() {
-      tick = false; var c = calm(), H = innerHeight;
-      fs.forEach(function (f) {
-        var i = $('img', f); if (!i) return; if (c) { i.style.transform = ''; return; }
-        var b = f.getBoundingClientRect(); if (b.bottom < -80 || b.top > H + 80) return;
-        var p = Math.max(0, Math.min(1, (H - b.top) / (H + b.height)));
-        i.style.transform = 'translate3d(0,' + (-(1 - p) * (i.offsetHeight - b.height)).toFixed(1) + 'px,0)';
+    D.addEventListener('click', function (ev) {
+      var a = ev.target.closest('[data-open]'), c = ev.target.closest('[data-close]');
+      if (a) { var d = D.getElementById(a.getAttribute('data-open')); d.showModal(); var v = $('video', d); if (v) v.play().catch(function () {}); }
+      if (c) c.closest('dialog').close();
+      if (ev.target.classList && ev.target.classList.contains('mp-tv')) ev.target.close();
+    });
+    $$('dialog').forEach(function (d) { d.addEventListener('close', function () { var v = $('video', d); if (v) v.pause(); }); });
+  });
+
+  run(function () {
+    var b = $('#mp-calm'); function dillo() { var on = html.classList.contains('calm'); b.setAttribute('aria-pressed', on); b.textContent = on ? 'Riattiva le animazioni' : 'Ferma le animazioni'; } dillo();
+    b.addEventListener('click', function () { var on = html.classList.toggle('calm'); try { sessionStorage.setItem('mp-calm', on ? '1' : '0'); } catch (e) {} location.reload(); });
+  });
+
+  // comparse
+  run(function () {
+    var r = $$('[data-r]'); if (!('IntersectionObserver' in window)) return r.forEach(function (x) { x.classList.add('is-in'); });
+    var io = new IntersectionObserver(function (e) { e.forEach(function (x) { if (x.isIntersecting || x.boundingClientRect.top < 0) { x.target.classList.add('is-in'); io.unobserve(x.target); } }); }, { threshold: .15 }); r.forEach(function (x) { io.observe(x); });
+  });
+
+  // menu: categorie, voglie, ricerca
+  run(function () {
+    var box = $('#mp-cats'); if (!box) return;
+    var cats = $$('.mp-cat', box), tabs = $$('.mp-tab'), q = $('#mp-q'), es = $('#mp-esito'), via = $('#mp-via'), vuoto = $('#mp-vuoto'), tutte = $('#mp-tutte'), chips = $$('button[data-voglia]'), S = { cat: 'classiche', v: [], q: '', aperto: false };
+    function piano(s) { return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+    var voci = $$('.mp-voce', box); voci.forEach(function (x) { x._q = piano(x.getAttribute('data-q')); x._t = x.getAttribute('data-t').split(' '); }); var ing = $$('[data-k]', box);
+    function va(x, v, w) { return v.every(function (k) { return x._t.indexOf(k) > -1; }) && w.every(function (p) { return x._q.indexOf(p) > -1; }); }
+    function dipingi() {
+      var filtra = S.v.length || S.q, n = 0, w = piano(S.q).split(/\s+/).filter(Boolean), corto = stretto.matches && !filtra && !S.aperto;
+      cats.forEach(function (c) {
+        var mia = c.getAttribute('data-cat') === S.cat, k = 0;
+        $$('.mp-voce', c).forEach(function (x, i) { var ok = filtra ? va(x, S.v, w) : mia && !(corto && i >= 8); x.hidden = !ok; if (ok) k++; });
+        c.hidden = !k; n += k;
+        if (mia && !filtra) { var tot = $$('.mp-voce', c).length; tutte.hidden = !(corto && tot > 8); $('span', tutte).textContent = 'Mostra tutte, ' + tot + ' voci'; }
       });
+      if (filtra) tutte.hidden = true; vuoto.hidden = n > 0; es.textContent = filtra && n ? n + (n === 1 ? ' voce trovata' : ' voci trovate') : ''; via.hidden = !filtra;
+      tabs.forEach(function (t) { t.setAttribute('aria-current', !filtra && t.getAttribute('data-cat') === S.cat); });
+      chips.forEach(function (c) { var k = c.getAttribute('data-voglia'), su = S.v.indexOf(k) > -1, u = su ? S.v : S.v.concat(k), m = voci.filter(function (x) { return va(x, u, w); }).length; c.setAttribute('aria-pressed', su); c.disabled = !su && !m; $('sup', c).textContent = m; });
+      ing.forEach(function (x) { x.classList.toggle('is-si', x.getAttribute('data-k').split(' ').some(function (k) { return S.v.indexOf(k) > -1; })); });
     }
-    function chiedi() { if (!tick) { tick = true; requestAnimationFrame(muovi); } }
-    addEventListener('scroll', chiedi, { passive: true }); addEventListener('resize', chiedi); addEventListener('mg-calm', chiedi); muovi();
+    function pulisci() { S.v = []; S.q = q.value = ''; }
+    tabs.forEach(function (t) { t.addEventListener('click', function (e) { e.preventDefault(); S.cat = t.getAttribute('data-cat'); pulisci(); S.aperto = false; dipingi(); if (stretto.matches) t.parentNode.scrollTo({ left: t.offsetLeft - 20, behavior: calm() ? 'auto' : 'smooth' }); var l = $('.mp-men').getBoundingClientRect(); if (l.top < 0) scrollTo({ top: l.top + scrollY - 62, behavior: 'instant' }); }); });
+    chips.forEach(function (c) { c.addEventListener('click', function () { var k = c.getAttribute('data-voglia'), i = S.v.indexOf(k); if (i > -1) S.v.splice(i, 1); else S.v.push(k); dipingi(); }); });
+    via.addEventListener('click', function () { pulisci(); dipingi(); q.focus({ preventScroll: true }); });
+    $$('a[data-voglia]').forEach(function (a) { a.addEventListener('click', function (e) { e.preventDefault(); pulisci(); S.v = [a.getAttribute('data-voglia')]; dipingi(); var h = $('#mp-menu-t'); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); scrollTo({ top: h.getBoundingClientRect().top + scrollY - 90, behavior: 'instant' }); }); });
+    q.addEventListener('input', function () { S.q = q.value.trim(); dipingi(); });
+    tutte.addEventListener('click', function () { S.aperto = true; dipingi(); });
+    stretto.addEventListener('change', dipingi); dipingi();
   });
 
-  // Il metro della pagina: dove il browser non lo lega da solo allo scorrimento, o con le animazioni ferme, lo muove lo script
+  // Giò al lavoro: un gesto alla volta, quando finisce si apre il successivo
   run(function () {
-    var i = $('.mg-corso i'), tick = false; if (!i) return;
-    function muovi() { tick = false; i.style.setProperty('--c', Math.min(1, scrollY / Math.max(1, html.scrollHeight - innerHeight)).toFixed(4)); }
-    function chiedi() { if (!tick) { tick = true; requestAnimationFrame(muovi); } }
-    addEventListener('scroll', chiedi, { passive: true }); addEventListener('resize', chiedi); muovi();
-  });
-
-  // Le lettere di pasta si schiacciano sotto il dito e tornano su
-  run(function () {
-    $$('.mg-pasta i').forEach(function (l) {
-      function premi() { if (calm() || !l.animate) return; l.animate([{ transform: 'none' }, { transform: 'scale(1.12,.62)', offset: .3 }, { transform: 'scale(.95,1.07)', offset: .65 }, { transform: 'none' }], { duration: 460, easing: 'ease-out' }); }
-      l.addEventListener('pointerenter', premi); l.addEventListener('pointerdown', premi);
+    var box = $('#mp-clips'); if (!box) return; var li = $$('.mp-clip', box), ora = 0, visto = false;
+    function apri(k, suona) {
+      ora = k; box.style.gridTemplateColumns = li.map(function (x, i) { return i === k ? (stretto.matches ? '5fr' : '4fr') : '1fr'; }).join(' ');
+      li.forEach(function (x, i) { var v = $('video', x), su = i === k; x.classList.toggle('is-su', su); $('button', x).setAttribute('aria-pressed', su); if (su && suona) { v.currentTime = 0; v.play().catch(function () {}); } else v.pause(); });
+    }
+    li.forEach(function (x, i) {
+      var v = $('video', x); $('button', x).addEventListener('click', function () { if (i !== ora) apri(i, true); else if (v.paused) v.play().catch(function () {}); else v.pause(); });
+      v.addEventListener('timeupdate', function () { x.style.setProperty('--t', (v.currentTime / (v.duration || 5)).toFixed(3)); });
+      v.addEventListener('ended', function () { if (calm()) v.currentTime = 0; else if (visto) apri((i + 1) % 3, true); });
     });
+    apri(0, false); if (calm()) return;
+    new IntersectionObserver(function (e) { visto = e[0].isIntersecting; var v = $('video', li[ora]); if (visto) v.play().catch(function () {}); else v.pause(); }, { threshold: .3 }).observe(box);
   });
 
-  // Comparse, con rete di sicurezza
   run(function () {
-    var els = $$('[data-r]');
-    function tutti() { els.forEach(function (e) { e.classList.add('is-in'); }); }
-    if (!('IntersectionObserver' in window) || calm()) { tutti(); return; }
-    var io = new IntersectionObserver(function (en) { en.forEach(function (x) { if (x.isIntersecting) { x.target.classList.add('is-in'); io.unobserve(x.target); } }); }, { rootMargin: '0px 0px -12% 0px', threshold: .12 });
-    els.forEach(function (e) { io.observe(e); });
-    // le immagini che entrano con un taglio vanno scaricate prima, altrimenti la comparsa scopre un vuoto
-    var pre = new IntersectionObserver(function (en) { en.forEach(function (x) { if (x.isIntersecting) { $$('img', x.target).forEach(function (i) { i.loading = 'eager'; }); pre.unobserve(x.target); } }); }, { rootMargin: '1400px 0px' });
-    els.forEach(function (e) { pre.observe(e); });
-    function rete() { els.forEach(function (e) { var b = e.getBoundingClientRect(); if (b.top < innerHeight * .8) e.classList.add('is-in'); }); }
-    addEventListener('load', function () { setTimeout(rete, 900); });
-    var t; addEventListener('scroll', function () { clearTimeout(t); t = setTimeout(rete, 200); }, { passive: true });
-    addEventListener('beforeprint', tutti);
+    var b = $('#mp-mappa-b'); if (!b) return; b.addEventListener('click', function () { var f = D.createElement('iframe'); f.title = 'Mappa: Via Ezio Tarantelli 43, Borello di Cesena'; f.src = 'https://www.google.com/maps?q=' + encodeURIComponent('Mani in Pasta da Giò, Via Ezio Tarantelli 43, Borello, Cesena') + '&output=embed'; $('#mp-mappa').append(f); b.remove(); });
   });
 
-  // Finestra del menu del sito
+  // parole della recensione che si accendono
+  var parole = [];
+  run(function () { var p = $('[data-parole]'); if (!p || calm()) return; var t = p.textContent.split(' '); p.textContent = ''; t.forEach(function (w, i) { var s = D.createElement('span'); s.className = 'mp-par'; s.textContent = w; p.append(s, i < t.length - 1 ? ' ' : ''); parole.push(s); }); });
+
+  // un solo ascoltatore di scorrimento per testata, barra, apertura, foto e clip
   run(function () {
-    var d = $('#mg-nav'); if (!d) return;
-    function chiudi() {
-      if (!d.open) return; if (calm()) { d.close(); return; }
-      d.classList.add('is-via'); setTimeout(function () { d.classList.remove('is-via'); d.close(); }, 190);
+    var h = $('#mp-hdr'), su = $('.mp-su'), barra = $('.mp-barra'), foto = $('#mp-foto'), giro = $('.mp-punti', h), met = $('#metro'), tick = 0;
+    function muovi() {
+      tick = 0; var y = scrollY, H = innerHeight; h.classList.toggle('is-giu', y > 30); barra.classList.toggle('is-su', y > H * .7 || !su);
+      if (calm() || !su) return;
+      giro.style.setProperty('--giro', (y * .05).toFixed(1) + 'deg');
+      if (y < H * 1.3) su.style.setProperty('--p', cl(y / H).toFixed(4));
+      var b = foto.getBoundingClientRect(); if (b.top < H && b.bottom > 0) foto.style.setProperty('--x', (-(foto.firstChild.offsetWidth - innerWidth) * cl((H - b.top) / (H + b.height))).toFixed(1));
+      if (parole.length) { var p = parole[0].parentNode.getBoundingClientRect(), k = cl((H * .88 - p.top) / (H * .5)) * (parole.length + 1); parole.forEach(function (s, i) { s.style.setProperty('--v', cl(k - i).toFixed(2)); }); }
     }
-    $$('[data-open]').forEach(function (b) {
-      b.addEventListener('click', function () { d.showModal(); });
-    });
-    d.addEventListener('cancel', function (e) { e.preventDefault(); chiudi(); });
-    d.addEventListener('click', function (e) {
-      if (e.target === d) { chiudi(); return; }
-      var c = e.target.closest('[data-close]'); if (!c) return;
-      var h = c.getAttribute('href');
-      if (h && h.charAt(0) === '#') { e.preventDefault(); d.close(); vai($(h)); history.replaceState(null, '', h); } else if (!h) chiudi();
-    });
+    // profondità in apertura: il mouse sposta titolo, Giò e pizza a velocità diverse
+    if (su && !calm() && matchMedia('(hover:hover)').matches) { var tx = 0, ty = 0, cx = 0, cy = 0, rm2 = 0; var passo = function () { rm2 = 0; cx += (tx - cx) * .09; cy += (ty - cy) * .09; su.style.setProperty('--mx', cx.toFixed(3)); su.style.setProperty('--my', cy.toFixed(3)); if (Math.abs(tx - cx) + Math.abs(ty - cy) > .004) rm2 = requestAnimationFrame(passo); }; su.addEventListener('pointermove', function (e) { tx = e.clientX / innerWidth * 2 - 1; ty = e.clientY / innerHeight * 2 - 1; if (!rm2) rm2 = requestAnimationFrame(passo); }); }
+    function chiedi() { if (!tick) tick = requestAnimationFrame(muovi); } addEventListener('scroll', chiedi, { passive: true }); addEventListener('resize', chiedi); muovi();
   });
 
-  // ------------------------------------------------------------------ Quanti siete?
-  // Mezzo metro a testa. Il nastro parte dal bordo della pagina, il cursore in fondo dice i centimetri.
+  // ---------- il conto della pizza al metro
+  var M = { n: 4, tipo: 'margherita' };
   run(function () {
-    var banco = $('#mg-banco'); if (!banco) return;
-    var ap = $('.mg-ap'), corsia = $('#mg-corsia'), str = $('#mg-striscia'), gancio = $('#mg-gancio'), ombra = $('#mg-ombra'), cv = $('#mg-nastro'), cx = cv.getContext('2d');
-    var sonda = document.createElement('div'); sonda.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;width:0;height:var(--alto)'; ap.appendChild(sonda);
-    var num = $('#mg-n'), frase = $('#mg-frase'), cmL = $('#mg-cm'), meno = $('#mg-meno'), piu = $('#mg-piu');
-    var MIN = 1, MAX = 12, ORD = [], prezzo = {}, DI = { pomodoro: 'pizza al pomodoro', margherita: 'margherita', farcita: 'farcita a 2 gusti', 'super': 'super farcita' }, NOMI = { pomodoro: 'pomodoro', margherita: 'margherita', farcita: 'farcita', 'super': 'super farcita' };
-    $$('input[name=mg-tipo]').forEach(function (i) { ORD.push(i.value); prezzo[i.value] = +i.getAttribute('data-p'); });
-    var n = 4, u = 4, cur = 'margherita', pezzi = [], G = {}, anim = 0, trascina = null;
-    var FR = [0, .26, .52, .72, .88, .895, .91, .925, .94, .955, .97, .985, 1];   // dove si ferma il gancio, frazione di corsa
-    $$('.mg-pz', str).forEach(function (b, i) { pezzi[i] = { el: b, k: cur }; });
+    var o = $('#mp-n'); if (!o) return; var a = $('#mp-meno'), b = $('#mp-piu'), f = $('#mp-frase'), r = $$('input[name=mp-tipo]'), nomi = { pomodoro: 'al pomodoro', margherita: 'margherita', farcita: 'farcita', super: 'super farcita' };
+    function dipingi() {
+      var x = r.filter(function (i) { return i.checked; })[0], mt = M.n / 2; M.tipo = x.value; o.textContent = M.n; a.disabled = M.n < 2; b.disabled = M.n > 11;
+      f.innerHTML = (M.n === 1 ? 'Ti serve ' : mt <= 1 ? 'Vi serve ' : 'Vi servono ') + '<b>' + (mt === .5 ? 'mezzo metro' : String(mt).replace('.', ',') + (mt === 1 ? ' metro' : ' metri')) + '</b> di pizza ' + nomi[M.tipo] + ', circa <b>' + (M.n * x.getAttribute('data-p')) + ' €</b>.';
+      M.sveglia && M.sveglia();
+    }
+    a.addEventListener('click', function () { M.n--; dipingi(); }); b.addEventListener('click', function () { M.n++; dipingi(); }); r.forEach(function (i) { i.addEventListener('change', dipingi); }); dipingi();
+  });
 
-    function sorgente(img, k, i) {
-      var p = 'img/pizza/' + k + '-' + (i === 0 ? 'fine' : 'abc'.charAt((i - 1) % 3)) + '-';
-      img.srcset = p + '440.webp 440w, ' + p + '800.webp 800w'; img.src = p + '440.webp';
+  // ---------- la scena in 3D
+  run(function () {
+    var s1 = $('#scena'), s2 = $('#metro'); if (!s1 || calm()) return;
+    var c = D.createElement('canvas'), ok = false; try { ok = !!c.getContext('webgl2'); } catch (e) {} if (!ok) return;
+    s1.classList.add('is-viva'); s2.classList.add('is-viva');
+    var t1 = $('#mp-tela-1'), t2 = $('#mp-tela-2'), passi = $$('.mp-passi li'), tac = $$('.mp-tacche i'), F = $('.mp-sc-f'), A = null, dove = null, p = 0, pt = 0, all = 0, raf = 0, prima = 0, fermo = 0, LIV = [1.25, 1.05, .9, .75], liv = 0, tempi = [], base = 0, basta = 0, dpr = Math.min(devicePixelRatio || 1, LIV[0]), via = $('#mp-via-sc');
+    var SOGLIE = [0, .11, .32, .485, .61, .715, .90, 1.0001];
+    function quanto(s) { var b = s.getBoundingClientRect(); return cl(-b.top / Math.max(1, b.height - innerHeight)); }
+    function testi(v) { var k = 0; while (k < 6 && v >= SOGLIE[k + 1]) k++; passi.forEach(function (l, i) { l.classList.toggle('is-ora', i === k); l.classList.toggle('is-prima', i < k); }); tac.forEach(function (t, i) { t.style.setProperty('--t', cl((v - SOGLIE[i]) / (SOGLIE[i + 1] - SOGLIE[i])).toFixed(3)); }); via.classList.toggle('is-via', k === 6); F.style.setProperty('--fuoco', (cl((v - .70) / .06) * (1 - cl((v - .90) / .05))).toFixed(3)); }
+    function monta(t) { if (dove !== t) { t.append(A.canvas); dove = t; } var w = t.clientWidth, h = t.clientHeight; if (A._w !== w || A._h !== h || A._d !== dpr) { A.misura(w, h, dpr); A._w = w; A._h = h; A._d = dpr; } }
+    function inVista(t) { var b = t.getBoundingClientRect(); return b.bottom > -40 && b.top < innerHeight + 40; }
+    // obiettivo 60 immagini al secondo: se il dispositivo non ci arriva scende la risoluzione; se non serve a niente torna com'era
+    function ritmo(ms) {
+      if (basta || tempi.push(ms) < 20) return; var m = tempi.sort(function (a, b) { return a - b; })[10]; tempi = []; if (m < 19) return; if (!base) base = m;
+      if (liv < LIV.length - 1) liv++; else { basta = 1; if (m > base * .93) liv = 0; } dpr = Math.min(devicePixelRatio || 1, LIV[liv]);
     }
-    function crea(i) {
-      var b = pezzi[0].el.cloneNode(true);
-      b.setAttribute('data-i', i); b.style.setProperty('--i', i);
-      $$('img', b).slice(1).forEach(function (x) { x.remove(); });
-      var im = $('img', b); im.removeAttribute('fetchpriority'); sorgente(im, cur, i);
-      str.appendChild(b); pezzi[i] = { el: b, k: cur }; nome(i);
-    }
-    function nome(i) { pezzi[i].el.setAttribute('data-k', pezzi[i].k); pezzi[i].el.setAttribute('aria-label', 'Pezzo ' + (i + 1) + ', mezzo metro di ' + NOMI[pezzi[i].k] + ': tocca per cambiare gusto'); }
-    function cambia(i, k, rit) {
-      var p = pezzi[i]; if (!p || p.k === k) return; p.k = k; nome(i);
-      var im = $('img', p.el).cloneNode(); sorgente(im, k, i); p.im = im;
-      function via() { while (im.previousElementSibling) im.previousElementSibling.remove(); }   // solo quelle sotto: sopra può esserci già un gusto più nuovo
-      function posa() {
-        if (p.im !== im) return; p.el.appendChild(im);
-        if (calm() || !im.animate) { via(); return; }
-        im.animate([{ clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0)' }], { duration: 240, delay: rit || 0, easing: 'cubic-bezier(.77,0,.175,1)', fill: 'backwards' }).onfinish = via;
+    via.addEventListener('click', function (e) { e.preventDefault(); var o = $('#offerte'), t = $('#mp-off-t'); scrollTo({ top: o.getBoundingClientRect().top + scrollY - 40, behavior: 'instant' }); t.tabIndex = -1; t.focus({ preventScroll: true }); });
+    function giro(ora) {
+      raf = 0; var ms = ora - prima, dt = Math.min(.05, ms / 1000 || .016); prima = ora; var vivo = false;
+      if (inVista(t1.parentNode)) {
+        pt = quanto(s1); p += (pt - p) * (1 - Math.pow(.0008, dt)); if (Math.abs(pt - p) < .0004) p = pt; testi(p);
+        if (A) { monta(t1); A.tonda(p, ora / 1000, dt); var P = A.S.poke; vivo = p !== pt || p < .12 || (p > .7 && p < .96) || Math.abs(P.k - P.tk) > .004 || (P.tk && p < .36); }
+        else vivo = p !== pt;
+      } else if (A && inVista(t2)) {
+        monta(t2); var b = t2.getBoundingClientRect(), v = stretto.matches ? cl((innerHeight * .75 - b.top) / (innerHeight * .5)) : cl((innerHeight * .25 - s2.getBoundingClientRect().top) / (innerHeight * .95));
+        all += (v - all) * (1 - Math.pow(.002, dt)); if (Math.abs(v - all) < .002) all = v; var mosso = A.metro(M.n / 2, M.tipo, all, ora / 1000, dt); fermo = mosso || all !== v || M.tocco > ora ? 0 : fermo + 1; vivo = fermo < 40;
       }
-      if (im.decode) im.decode().then(posa, posa); else im.onload = posa;
+      if (A && vivo && ms < 250) ritmo(ms);
+      if (vivo) sveglia();
     }
-
-    function fraz(x) { var a = Math.floor(x); return x <= 0 ? 0 : x >= MAX ? 1 : FR[a] + (FR[a + 1] - FR[a]) * (x - a); }
-    function passo(x) { return x <= 0 ? G.P0 : Math.min(G.P0, G.A * fraz(x) / x); }     // px per mezzo metro
-    function dove(x) { return passo(x) * x; }
-
-    function misura() {
-      var st = getComputedStyle(ap), v = innerWidth < 900, hk = parseFloat(st.getPropertyValue('--hk'));
-      G.v = v; G.th = parseFloat(st.getPropertyValue('--th')); G.gap = parseFloat(st.getPropertyValue('--gap'));
-      if (v) {
-        G.A = Math.min(banco.offsetHeight, sonda.offsetHeight || 1e4) - hk;
-        G.P0 = Math.min(G.A * .26, (banco.offsetWidth - G.th - G.gap) / .64);
-      } else {
-        G.A = banco.offsetWidth - hk;
-        G.P0 = Math.min(G.A * .26, innerHeight * .37);
-      }
-      banco.style.setProperty('--A', G.A + 'px'); banco.style.setProperty('--P0', G.P0 + 'px');
-      var w = G.A + hk, d = Math.min(3, devicePixelRatio || 1);
-      cv.width = Math.round(w * d); cv.height = Math.round(G.th * d); cv.style.width = w + 'px'; cv.style.height = G.th + 'px'; G.w = w; G.d = d;
+    function sveglia() { if (!raf) { raf = requestAnimationFrame(giro); } }
+    M.sveglia = function () { fermo = 0; M.tocco = performance.now() + 900; sveglia(); };
+    addEventListener('scroll', sveglia, { passive: true }); addEventListener('resize', sveglia); sveglia();
+    // la pasta affonda sotto il dito
+    function punta(e, giu) { if (!A || p > .36) return; var b = t1.getBoundingClientRect(); A.tocca((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2, giu); sveglia(); }
+    t1.addEventListener('pointermove', function (e) { punta(e, e.buttons || e.pointerType !== 'mouse' ? 1 : .62); }); t1.addEventListener('pointerdown', function (e) { punta(e, 1); }); ['pointerleave', 'pointerup', 'pointercancel'].forEach(function (n) { t1.addEventListener(n, function (e) { if (A) { if (n === 'pointerup' && e.pointerType === 'mouse') punta(e, .62); else A.lascia(); sveglia(); } }); });
+    function statico() { s1.classList.remove('is-viva'); s2.classList.remove('is-viva'); A = null; }
+    function carica() {
+      if (carica.x) return; carica.x = 1; var s = D.createElement('script'); s.src = MP.scena;
+      s.onload = function () { D.fonts.load('50px Bowlby').catch(function () {}).then(function () { try { var N = window.MipScena.avvia({ leggero: stretto.matches }); N.canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); statico(); }); return N.scalda().then(function () { A = N; monta(t1); A.tonda(p, 0, .016); sveglia(); }); } catch (e) { console.error(e); statico(); } }).catch(function (e) { console.error(e); statico(); }); };
+      s.onerror = statico; D.body.append(s);
     }
-
-    // il nastro: tacche e cifre vere, che diradano quando la scala si stringe
-    function nastro(pos, P) {
-      var pc = P / 50, H = G.th, c = cx, k = G.v ? .6 : 1;
-      c.setTransform(G.d, 0, 0, G.d, 0, 0); c.clearRect(0, 0, G.w, H);
-      c.fillStyle = '#F5C518'; c.fillRect(0, 0, pos, H);
-      c.fillStyle = '#141210'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      var tot = pos / pc, ogni = pc >= 3.4 ? 1 : pc >= 1.5 ? 5 : 10, cifra = pc * 10 >= (G.v ? 30 : 44) ? 10 : pc * 50 >= 40 ? 50 : 100;
-      for (var q = ogni; q <= tot; q += ogni) { var h = q % 10 === 0 ? 14 : q % 5 === 0 ? 10 : 6; c.fillRect(q * pc - .5, H - h * k, 1, h * k); }
-      for (q = cifra; q * pc < pos - (G.v ? 12 : 22); q += cifra) {
-        c.font = (q % 50 === 0 ? 700 : 450) + ' ' + (G.v ? 13 : 15) + 'px Figtree, Arial, sans-serif';
-        c.save(); c.translate(q * pc, (H - 14 * k) / 2 + (G.v ? 0 : 1)); if (G.v) c.rotate(-Math.PI / 2); c.fillText(q, 0, 0); c.restore();
-      }
-    }
-    function disegna() {
-      var P = passo(u), pos = P * u, sc = (P / G.P0).toFixed(5);
-      str.style.transform = 'translate3d(' + pos.toFixed(2) + 'px,0,0) scale(' + sc + ')';
-      ombra.style.transform = 'translate3d(' + (pos - G.A).toFixed(2) + 'px,0,0) scaleY(' + sc + ')';
-      gancio.style.transform = 'translate3d(' + pos.toFixed(2) + 'px,0,0)';
-      nastro(pos, P);
-      cmL.textContent = Math.round(u * 50);
-    }
-
-    // corsa veloce, poi l'ultimo tratto entra nella tacca con uno scatto secco
-    function corri(verso, dur) {
-      cancelAnimationFrame(anim); var da = u, t0 = 0;
-      if (calm() || Math.abs(verso - da) < .002) { u = verso; disegna(); return; }
-      var seg = verso > da ? 1 : -1, resto = Math.min(.09, Math.abs(verso - da) * .3), quasi = verso - seg * resto;
-      dur = dur || Math.min(620, 250 + 70 * Math.abs(verso - da));
-      function f(t) {
-        if (!t0) t0 = t; var p = Math.min(1, (t - t0) / dur);
-        if (p < .8) { var q = p / .8; u = da + (quasi - da) * (1 - Math.pow(1 - q, 3)); }
-        else if (p < .9) u = quasi;
-        else u = quasi + (verso - quasi) * Math.min(1, (p - .9) / .1);
-        if (p >= 1) u = verso;
-        disegna(); if (p < 1) anim = requestAnimationFrame(f);
-      }
-      anim = requestAnimationFrame(f);
-    }
-
-    function metri(k) { var i = Math.floor(k / 2), m = k % 2; return i === 0 ? 'mezzo metro' : i + (i === 1 ? '\u00a0metro' : '\u00a0metri') + (m ? ' e mezzo' : ''); }
-    function racconta() {
-      var tot = 0, c = {}, dic;
-      for (var i = 0; i < n; i++) { c[pezzi[i].k] = (c[pezzi[i].k] || 0) + 1; tot += prezzo[pezzi[i].k]; }
-      var ks = ORD.filter(function (k) { return c[k]; });
-      dic = ks.length === 1 ? 'circa <b>' + tot + '\u00a0€</b> di ' + DI[ks[0]] + '.' : 'circa <b>' + tot + '\u00a0€</b>: ' + ks.map(function (k) { return metri(c[k]).replace(' e mezzo', ' e ½').replace(/^mezzo metro/, '½ metro') + ' ' + NOMI[k]; }).join(', ') + '.';
-      frase.innerHTML = (n === 1 ? 'Per 1 persona basta <b>mezzo metro</b>, ' : 'In\u00a0' + n + (n < 4 ? ' vi serve <b>' : ' vi servono <b>') + metri(n) + '</b>, ') + dic;
-      num.setAttribute('aria-valuenow', n); num.setAttribute('aria-valuetext', (n === 1 ? '1 persona, ' : n + ' persone, ') + metri(n));
-      meno.disabled = n <= MIN; piu.disabled = n >= MAX;
-    }
-    function cifra(giu, fermo) {
-      var v = $$('span', num), s = document.createElement('span'); s.textContent = n; num.classList.toggle('is-2', n > 9);
-      v.forEach(function (x) { x.remove(); }); num.appendChild(s);
-      if (fermo || calm() || !s.animate) return;
-      s.animate([{ transform: 'translateY(' + (giu ? '-' : '') + '26%)', opacity: .0 }, { transform: 'none', opacity: 1 }], { duration: 170, easing: 'cubic-bezier(.23,1,.32,1)' });
-    }
-    function quanti(k, opz) {
-      opz = opz || {}; k = Math.max(MIN, Math.min(MAX, Math.round(k)));
-      var prima = n; for (var i = pezzi.length; i < k; i++) crea(i);
-      n = k; pezzi.forEach(function (p, j) { p.el.tabIndex = j < n ? 0 : -1; if (j >= n) p.el.setAttribute('aria-hidden', 'true'); else p.el.removeAttribute('aria-hidden'); });
-      if (prima !== n) { cifra(n < prima, opz.tasti); racconta(); }
-      if (!opz.mano) corri(n);
-    }
-    meno.addEventListener('click', function () { quanti(n - 1); });
-    piu.addEventListener('click', function () { quanti(n + 1); });
-    var buf = '', bt;
-    num.addEventListener('keydown', function (e) {
-      var k = e.key, v = { ArrowUp: n + 1, ArrowRight: n + 1, ArrowDown: n - 1, ArrowLeft: n - 1, Home: MIN, End: MAX, PageUp: n + 2, PageDown: n - 2 }[k];
-      if (v !== undefined) { e.preventDefault(); quanti(v, { tasti: 1 }); return; }
-      if (/^\d$/.test(k)) { clearTimeout(bt); buf += k; bt = setTimeout(function () { buf = ''; }, 800); var x = +buf; if (x > MAX) { buf = k; x = +k; } if (x >= MIN) quanti(x, { tasti: 1 }); }
-    });
-
-    // il gancio si trascina, il nastro lo segue e si ferma sulla tacca più vicina
-    function inverso(px) { var a = 0, b = MAX, i; for (i = 0; i < 22; i++) { var m = (a + b) / 2; if (dove(m) < px) a = m; else b = m; } return (a + b) / 2; }
-    function lungo(e) { return G.v ? e.clientY : e.clientX; }
-    gancio.addEventListener('pointerdown', function (e) {
-      if (e.button) return; e.preventDefault(); cancelAnimationFrame(anim);
-      trascina = { x: lungo(e), pos: dove(u) }; gancio.setPointerCapture(e.pointerId); gancio.classList.add('is-giu');
-    });
-    gancio.addEventListener('pointermove', function (e) {
-      if (!trascina) return; var px = trascina.pos + lungo(e) - trascina.x;
-      u = Math.max(.55, Math.min(MAX, inverso(Math.max(1, Math.min(G.A, px)))));
-      if (Math.ceil(u) > pezzi.length) for (var i = pezzi.length; i < Math.ceil(u); i++) crea(i);
-      disegna(); quanti(Math.max(1, u), { mano: 1 });
-    });
-    function lascia() { if (!trascina) return; trascina = null; gancio.classList.remove('is-giu'); corri(n, 220); }
-    gancio.addEventListener('pointerup', lascia); gancio.addEventListener('pointercancel', lascia);
-
-    $$('input[name=mg-tipo]').forEach(function (i) {
-      i.addEventListener('change', function () { cur = i.value; pezzi.forEach(function (p, j) { cambia(j, cur, j < n ? j * 28 : 0); }); racconta(); });
-      i.parentNode.addEventListener('pointerenter', function () { ['fine', 'a', 'b', 'c'].forEach(function (v) { new Image().src = 'img/pizza/' + i.value + '-' + v + (devicePixelRatio > 1.6 && innerWidth > 899 ? '-800' : '-440') + '.webp'; }); }, { once: true });
-    });
-    str.addEventListener('click', function (e) {
-      var b = e.target.closest('.mg-pz'); if (!b) return; var i = +b.getAttribute('data-i');
-      cambia(i, ORD[(ORD.indexOf(pezzi[i].k) + 1) % ORD.length]); racconta();
-      var tutti = pezzi.slice(0, n).every(function (p) { return p.k === pezzi[0].k; });
-      $$('input[name=mg-tipo]').forEach(function (x) { x.checked = tutti && x.value === pezzi[0].k; }); if (tutti) cur = pezzi[0].k;
-    });
-
-    var fermo = 0;
-    function rifai() { cancelAnimationFrame(anim); if (!trascina) u = n; misura(); disegna(); }
-    addEventListener('resize', function () { cancelAnimationFrame(fermo); fermo = requestAnimationFrame(rifai); });
-    if ('ResizeObserver' in window) { var primo = true; new ResizeObserver(function () { if (primo) { primo = false; return; } rifai(); }).observe(banco); }
-    misura(); racconta(); quanti(4, { mano: 1 });
-    // la pizza si srotola quando la sezione arriva sullo schermo
-    if (calm() || !('IntersectionObserver' in window)) disegna();
-    else {
-      u = .35; disegna();
-      var srotola = new IntersectionObserver(function (en) { if (en[0].isIntersecting) { srotola.disconnect(); if (!trascina) corri(n, 1150); } }, { threshold: .35 });
-      srotola.observe(banco);
-    }
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { disegna(); });
-  });
-
-  // Menu: apri, chiudi, cerca, indice che segue la categoria
-  run(function () {
-    var carta = $('#mg-carta'); if (!carta) return;
-    var apri = $('#mg-apri'), chiudi = $('#mg-chiudi'), q = $('#mg-q'), x = $('.mg-q-x'), st = $('#mg-q-st'), vuoto = $('#mg-vuoto');
-    var its = $$('.mg-voce', carta), cats = $$('.mg-cat', carta), ixs = $$('.mg-ix', carta), prove = [];
-    function open(v) { carta.classList.toggle('is-open', v); apri.setAttribute('aria-expanded', v ? 'true' : 'false'); }
-    apri.addEventListener('click', function () { open(true); var a = ixs[0]; if (a) a.focus({ preventScroll: true }); });
-    chiudi.addEventListener('click', function () { q.value = ''; cerca(); open(false); vai($('#menu')); apri.focus({ preventScroll: true }); });
-    function norm(s) { return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
-    function cerca() {
-      var v = norm(q.value.trim()), n = 0; x.hidden = !v;
-      its.forEach(function (li) { var ok = !v || norm(li.getAttribute('data-q')).indexOf(v) > -1; li.hidden = !ok; if (ok) n++; });
-      cats.forEach(function (c) { c.hidden = !$('.mg-voce:not([hidden])', c); });
-      ixs.forEach(function (a) { var c = $(a.getAttribute('href')); a.hidden = !!(c && c.hidden); });
-      prove.forEach(function (p) { p.setAttribute('aria-pressed', p.getAttribute('data-q') === v ? 'true' : 'false'); });
-      vuoto.hidden = !v || n > 0;
-      st.textContent = v ? (n ? n + (n === 1 ? ' voce trovata' : ' voci trovate') : 'Nessuna voce trovata') : '';
-      if (v) open(true);
-    }
-    q.addEventListener('input', cerca);
-    x.addEventListener('click', function () { q.value = ''; cerca(); q.focus(); });
-    prove.forEach(function (c) { c.addEventListener('click', function () { var g = c.getAttribute('data-q'); q.value = norm(q.value) === g ? '' : g; cerca(); }); });
-    if ('IntersectionObserver' in window) {
-      var io = new IntersectionObserver(function (en) {
-        en.forEach(function (e) {
-          if (!e.isIntersecting) return;
-          ixs.forEach(function (a) {
-            var on = a.getAttribute('href') === '#' + e.target.id, p = a.parentNode; a.classList.toggle('is-on', on);
-            if (on && p.scrollWidth > p.clientWidth) p.scrollTo({ left: a.offsetLeft - 16, behavior: calm() ? 'auto' : 'smooth' });
-          });
-        });
-      }, { rootMargin: '-25% 0px -65% 0px' });
-      cats.forEach(function (c) { io.observe(c); });
-    }
-    if (location.hash.indexOf('#m-') === 0) { open(true); vai($(location.hash)); }
-  });
-
-  // Video di Giò: si scarica solo al clic
-  run(function () {
-    var b = $('#mg-vplay'); if (!b) return;
-    b.addEventListener('click', function () {
-      var tv = $('#mg-tv'), v = document.createElement('video');
-      v.src = b.getAttribute('data-src'); v.poster = $('img', tv).getAttribute('src'); v.controls = true; v.playsInline = true; v.setAttribute('aria-label', 'Video: Giò si presenta'); v.tabIndex = 0;
-      tv.innerHTML = ''; tv.appendChild(v); v.focus({ preventScroll: true });
-      var p = v.play(); if (p && p.catch) p.catch(function () {});
-    });
-  });
-
-  // Mappa di Google solo al clic
-  run(function () {
-    var b = $('#mg-mappa-b'); if (!b) return;
-    b.addEventListener('click', function () {
-      var f = document.createElement('iframe'), m = $('#mg-mappa');
-      f.src = 'https://www.google.com/maps?q=' + encodeURIComponent('Mani in Pasta da Giò, Via Ezio Tarantelli 43, Borello di Cesena') + '&output=embed';
-      f.title = 'Mappa di Mani in Pasta da Giò'; f.referrerPolicy = 'no-referrer-when-downgrade';
-      m.innerHTML = ''; m.appendChild(f);
-    });
+    if (D.readyState === 'complete') setTimeout(carica, 500); else addEventListener('load', function () { setTimeout(carica, 500); }); addEventListener('scroll', carica, { once: true, passive: true });
   });
 })();
